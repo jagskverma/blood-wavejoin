@@ -1,0 +1,23 @@
+ProductName:		macOS
+ProductVersion:		27.2.1
+BuildVersion:		26B131
+Darwin 27.2.0 arm64
+hw.model: Mac17,2
+hw.memsize: 25769803776
+hw.ncpu: 10
+machdep.cpu.brand_string: Apple M5
+blood 0.0.25 (store vintage #e480e909)
+Python 3.15.0
+ffmpeg version 8.1 Copyright (c) 2000-2026 the FFmpeg developers
+sox:      SoX v
+../Cellar/sox/14.4.2_6/bin/sox
+flac 1.5.0
+FFmpeg executable bytes 441728
+SoX executable bytes 127216
+Wavejoin executable bytes 252901
+SHA-256
+1a7b504aa0ce545202b798722e904d34da7a8939a603db4186bd296ddaa1c7b5  build/release/wavejoin
+938a2263353f1683bf8fc65c92e020f631bf2a66383e2e9cf0b67b054002ca8b  build/release/bench
+2f8e3d515c84d373aca2fadcfbd78fe684f13e9620e3c67a448ca1014f6fd35d  build/before
+e88d7b5f23040dc44b8194bbd670010ef815a19938662ed2a91d66daa4e3d1c7  ffmpeg
+1ba3aca12f2b654c8bd971e4836b617fee4209e537e0ab04b371b1a3db50206f  sox

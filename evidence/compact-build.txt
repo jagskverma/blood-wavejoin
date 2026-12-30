@@ -1,0 +1,26 @@
+Apple clang version 21.0.0 (clang-2100.4.1.1)
+Target: arm64-apple-darwin27.2.0
+blood 0.0.25 (store vintage #e480e909)
+  119429 build/wavejoin
+  127216 SoX executable bytes
+f61025f830c25d6ac5c2d344a7e9e826da29d9ce2210893a73c35f9db09933ff  build/wavejoin
+f61025f830c25d6ac5c2d344a7e9e826da29d9ce2210893a73c35f9db09933ff  build/verified/wavejoin
+1a7b504aa0ce545202b798722e904d34da7a8939a603db4186bd296ddaa1c7b5  build/release/wavejoin
+b5631b2445db497addd9abc81f94f1c77fda2ba7f0507d72ef1f8e97aec5bbd6  build/bench
+build/wavejoin:
+	/usr/lib/libSystem.B.dylib (compatibility version 1.0.0, current version 1356.0.0)
+Segment __PAGEZERO: 4294967296 (zero fill) 
+Segment __TEXT: 81920
+	Section __text: 72844
+	Section __stubs: 684
+	Section __init_offsets: 4
+	Section __cstring: 3237
+	Section __const: 1376
+	Section __ustring: 32
+	total 78177
+Segment __DATA_CONST: 16384
+	Section __blood_loc: 4293
+	Section __blood_blame: 5102
+	Section __got: 456
+	total 9851
+Segment __DATA: 16384

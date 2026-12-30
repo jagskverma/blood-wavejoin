@@ -1,0 +1,193 @@
+namespace bench
+// Run in a private corpus directory. Every tool gets a fresh destination.
+extern service Native {
+ fn file(path:std.ffi.CStr,mode:std.ffi.CStr) -> u64 = "fopen"
+ fn descriptor(file:u64) -> i32 = "fileno"
+ fn lock(fd:i32,op:i32) -> i32 = "flock"
+ fn compare(@ptr a:[u8],@ptr b:[u8],n:u64) -> i32 = "memcmp"
+}
+fn equal(path:str,expected:[u8]) needs {std.sys.Fs,Native} fails {std.sys.IoError} {
+ let actual=std.sys.Fs.read(path)?
+ assert actual.len()==expected.len()
+ assert Native.compare(actual,expected,actual.len())==0
+}
+
+priv fn command(bin:str,tool:str,batch:str,kind:str,dest:str,rss:bool,map:bool) -> std.sys.Command needs {std.sys.Fs} fails {std.sys.IoError,std.Malformed} {
+ let program=if tool=="wavejoin"{bin.clone()}else{tool.clone()}
+ let cmd=std.sys.command(if rss {"/usr/bin/time"}else{program.clone()})
+ if rss {cmd.args.push("-l");cmd.args.push(program)}
+ let list="$batch.tsv"
+ if tool=="wavejoin" {
+  cmd.args.push(kind.clone())
+  cmd.args.push(list)
+  cmd.args.push(dest.clone())
+  if map {cmd.args.push("result.map")}
+ }else if tool=="ffmpeg" {
+  let format=if kind=="wav" {"wav"}else{"s16le"}
+  let args=["-nostdin","-v","error","-f","concat","-safe","0","-i","$batch.ffconcat","-c:a","copy","-f",format,dest.clone()]
+  for arg in args {cmd.args.push(arg.clone())}
+ }else{
+  cmd.args.push("-D")
+  cmd.args.push("--combine")
+  cmd.args.push("concatenate")
+  for path in std.sys.Fs.read_text(list)?.lines() {
+   if path.len()>0 {cmd.args.push(path.clone())}
+  }
+  if kind=="wav"{cmd.args.push("-t");cmd.args.push("wav")}else{
+   for arg in ["-t","raw","-e","signed-integer","-b","16","-L"] {cmd.args.push(arg.clone())}
+  }
+  cmd.args.push(dest.clone())
+ }
+ cmd
+}
+fn run(cmd:std.sys.Command) -> std.sys.Output needs {std.sys.Process,std.sys.Stdio} fails {std.sys.IoError} {
+ let p=std.sys.Process.run_status(cmd)?
+ if !(p.status is .Code{code:0}) {
+  std.sys.Stdio.eprintln("${cmd.program} failed: ${p.stderr}")
+  std.sys.Process.exit(1)
+ }
+ p
+}
+fn check(bin:str,batch:str,all:bool) needs {std.sys.Fs,std.sys.Process,std.sys.Stdio,Native} fails {std.sys.IoError,std.Malformed} {
+ for tool in ["wavejoin","ffmpeg","sox"] {
+  let own=tool=="wavejoin"
+  if !all && !own {continue}
+  let dest="$batch.$tool.wav"
+  if std.sys.Fs.exists(dest)? {std.sys.Fs.remove(dest)?}
+  let _=run(command(bin,tool,batch,"wav",dest,false,own)?)?
+  if own {
+   equal("result.map",std.sys.Fs.read("$batch.map")?)?
+   std.sys.Fs.remove("result.map")?
+  }
+  let _=run(command(bin,tool,batch,"pcm","result.pcm",false,false)?)?
+  equal("result.pcm",std.sys.Fs.read("$batch.pcm")?)?
+  std.sys.Fs.remove("result.pcm")?
+  std.sys.Stdio.write_out("$batch $tool PCM exact, WAV saved for independent decode\n")?
+ }
+}
+
+fn reject(bin:str,args:[str],reason:str) needs {std.sys.Fs,std.sys.Process,std.sys.Stdio} fails {std.sys.IoError} {
+ let cmd=std.sys.command(bin)
+ for arg in args {cmd.args.push(arg.clone())}
+ let p=std.sys.Process.run_status(cmd)?
+ std.sys.Stdio.write_out(p.stderr)?
+ assert p.status is .Code{code:1}
+ assert p.stderr.contains(reason)
+ assert !std.sys.Fs.exists("bad.wav")?
+ assert !std.sys.Fs.exists("bad.map")?
+}
+fn failures(bin:str,full:bool) needs {std.sys.Fs,std.sys.Process,std.sys.Stdio,Native} fails {std.sys.IoError,std.Malformed} {
+ let paths=std.sys.Fs.read_text("digits40.tsv")?.lines()
+ let src=paths[0].clone()
+ let orig=std.sys.Fs.read(src)?
+ let list=std.sys.Fs.read("digits40.tsv")?
+ for range in ["-1\t4","1\t1","123\t1","0\t99999999","0\t","3","18446744073709551616\t2"] {
+  std.sys.write_text("request.tsv","$src\t$range\n")?
+  reject(bin,["wav","request.tsv","bad.wav","bad.map"],"row 1")?
+ }
+ std.sys.write_text("request.tsv","$src\nno-such-file.wav\n")?
+ reject(bin,["wav","request.tsv","bad.wav"],"row 2")?
+ reject(bin,["pcm","absent.tsv","bad.wav"],"manifest")?
+ reject(bin,["wav","digits40.tsv",src.clone()],"cannot create")?
+ reject(bin,["wav","digits40.tsv","digits40.tsv"],"cannot create")?
+ reject(bin,["wav","digits40.tsv","bad.wav",src.clone()],"cannot create")?
+ reject(bin,["wav","digits40.tsv","bad.wav","bad.wav"],"cannot create")?
+ reject(bin,["wav","digits40.tsv","bad.wav","absent/bad.map"],"cannot stage")?
+ reject(bin,["wav","digits40.tsv","absent/bad.wav"],"cannot stage")?
+ equal(src,orig)?
+ equal("digits40.tsv",list)?
+ if full {
+  reject(bin,["wav","mixed.tsv","bad.wav"],"incompatible format")?
+  reject(bin,["pcm","compressed.tsv","bad.wav"],"RIFF/WAVE")?
+ }
+}
+fn peak(stderr:str) -> u64 {
+ for line in stderr.lines() {
+  let cols=line.split("  maximum resident set size")
+  if cols.len()==2 {return std.num.parse_u64(cols[0].trim()) ?? 0}
+ }
+ 0
+}
+
+priv fn measure(bin:str,batch:str,kind:str,rounds:u64,rss:bool,map:bool,old:str) needs {std.sys.Fs,std.sys.Clock,std.sys.Process,std.sys.Stdio,Native} fails {std.sys.IoError,std.Malformed} {
+ let tools:Vec<str> =["wavejoin"]
+ if !old.is_empty(){tools.push("prior")}else if !map {tools.push("ffmpeg");tools.push("sox")}
+ let count=tools.len()
+ let unit=if rss {"peak_bytes"}else{"ns"}
+ let dest="result.$kind"
+ let mode=if map {"mapped"}else{kind.clone()}
+ for r in 0..(rounds+1) {
+  for i in 0..count {
+   let tool=tools[(i+r)%count]
+   let engine=if tool=="prior" {"wavejoin"}else{tool.clone()}
+   let cmd=if tool=="prior" {
+    command(old,engine,batch,kind,dest,rss,map)?
+   }else{
+    command(bin,engine,batch,kind,dest,rss,map)?
+   }
+   assert !std.sys.Fs.exists(dest)?
+   let t=std.sys.Clock.now()
+   let p=run(cmd)?
+   let elapsed=std.sys.Clock.now()-t
+   let value=if rss {peak(p.stderr)}else{elapsed}
+   if value==0 {std.sys.Stdio.eprintln(p.stderr);std.sys.Process.exit(1)}
+   let reference=if kind=="wav" {"$batch.$engine.wav"}else{"$batch.pcm"}
+   equal(dest,std.sys.Fs.read(reference)?)?
+   std.sys.Fs.remove(dest)?
+   if map {
+    equal("result.map",std.sys.Fs.read("$batch.map")?)?
+    std.sys.Fs.remove("result.map")?
+   }
+   std.sys.Stdio.write_out("$batch,$mode,$r,$i,$tool,$unit,$value\n")?
+  }
+ }
+}
+pub fn main() needs {std.sys.Fs,std.sys.Stdio,std.sys.Process,std.sys.Clock,std.sys.Env} fails {std.sys.IoError,std.Malformed} {
+ provide {Native} {
+  let bin=std.sys.Env.arg(0) ?? ""
+  let task=std.sys.Env.arg(1) ?? ""
+  let batches=["digits40","digits400","book12","book120"]
+  if task=="edges" {
+   for batch in ["eight","wide","stereo"] {check(bin,batch,false)?}
+   for kind in ["wav","pcm"] {
+    reject(bin,[kind.clone(),"truncated.tsv","bad.wav","bad.map"],"RIFF size disagrees")?
+   }
+   return
+  }
+  if task=="test" || task=="short" {
+   let full=task=="test"
+   for batch in batches {
+    if full || batch.starts_with("digits"){check(bin,batch,true)?}
+   }
+   check(bin,"cuts",false)?
+   if full {
+    check(bin,"extended",false)?
+    check(bin,"passages",false)?
+    check(bin,"retake",false)?
+   }
+   failures(bin,full)?
+   return
+  }
+  assert task=="time" || task=="rss" || task=="pilot" || task=="release"
+  // Darwin LOCK_EX. Held until process exit.
+  let lock=Native.file(c"/tmp/blood-apps-comparison.lock",c"a")
+  assert lock!=0
+  let fd=Native.descriptor(lock)
+  assert fd>=0 && Native.lock(fd,2)==0
+  let old=std.sys.Env.arg(3) ?? ""
+  let rounds=std.num.parse_u64(std.sys.Env.arg(2) ?? "9") ?? 9
+  std.sys.Stdio.write_out("batch,mode,round,position,tool,unit,value\n")?
+  for rss in [false,true] {
+   if (rss && task!="release" && task!="rss") || (!rss && task=="rss") {continue}
+   let n=if rss && task=="release" {9u64}else{rounds}
+   for batch in batches {
+    if task=="pilot" && !batch.starts_with("digits"){continue}
+    measure(bin,batch,"pcm",n,rss,false,old)?
+    if task!="pilot" {
+     measure(bin,batch,"wav",n,rss,false,old)?
+     measure(bin,batch,"wav",n,rss,true,old)?
+    }
+   }
+  }
+ }
+}

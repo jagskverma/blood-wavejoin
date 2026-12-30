@@ -1,0 +1,11 @@
+#!/bin/sh
+# Keep Blood's diagnostic tables intact. Place them in spare read-only
+# space on the existing __DATA_CONST page instead of a new __TEXT page.
+set -eu
+case " $* " in
+  *" -Wl,-dead_strip "*)
+    set -- "$@" \
+      -Wl,-rename_section,__TEXT,__blood_loc,__DATA_CONST,__blood_loc \
+      -Wl,-rename_section,__TEXT,__blood_blame,__DATA_CONST,__blood_blame ;;
+esac
+exec "$WAVEJOIN_CLANG" "$@"

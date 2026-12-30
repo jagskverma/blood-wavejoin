@@ -1,0 +1,49 @@
+digits40 wavejoin PCM exact, WAV saved for independent decode
+digits40 ffmpeg PCM exact, WAV saved for independent decode
+digits40 sox PCM exact, WAV saved for independent decode
+digits400 wavejoin PCM exact, WAV saved for independent decode
+digits400 ffmpeg PCM exact, WAV saved for independent decode
+digits400 sox PCM exact, WAV saved for independent decode
+book12 wavejoin PCM exact, WAV saved for independent decode
+book12 ffmpeg PCM exact, WAV saved for independent decode
+book12 sox PCM exact, WAV saved for independent decode
+book120 wavejoin PCM exact, WAV saved for independent decode
+book120 ffmpeg PCM exact, WAV saved for independent decode
+book120 sox PCM exact, WAV saved for independent decode
+cuts wavejoin PCM exact, WAV saved for independent decode
+extended wavejoin PCM exact, WAV saved for independent decode
+passages wavejoin PCM exact, WAV saved for independent decode
+retake wavejoin PCM exact, WAV saved for independent decode
+wavejoin: request.tsv row 1 (free-spoken-digit-dataset-26eb9aaf76e81b692f806f9140c2d2777410d7a1/recordings/0_george_0.wav	-1	4): expected unsigned decimal frame index
+wavejoin: request.tsv row 1 (free-spoken-digit-dataset-26eb9aaf76e81b692f806f9140c2d2777410d7a1/recordings/0_george_0.wav	1	1): range must satisfy 0 <= start < end <= 2384
+wavejoin: request.tsv row 1 (free-spoken-digit-dataset-26eb9aaf76e81b692f806f9140c2d2777410d7a1/recordings/0_george_0.wav	123	1): range must satisfy 0 <= start < end <= 2384
+wavejoin: request.tsv row 1 (free-spoken-digit-dataset-26eb9aaf76e81b692f806f9140c2d2777410d7a1/recordings/0_george_0.wav	0	99999999): range must satisfy 0 <= start < end <= 2384
+wavejoin: request.tsv row 1 (free-spoken-digit-dataset-26eb9aaf76e81b692f806f9140c2d2777410d7a1/recordings/0_george_0.wav	0	): invalid frame index
+wavejoin: request.tsv row 1 (free-spoken-digit-dataset-26eb9aaf76e81b692f806f9140c2d2777410d7a1/recordings/0_george_0.wav	3): expected path or path<TAB>start<TAB>end
+wavejoin: request.tsv row 1 (free-spoken-digit-dataset-26eb9aaf76e81b692f806f9140c2d2777410d7a1/recordings/0_george_0.wav	18446744073709551616	2): invalid frame index
+wavejoin: request.tsv row 2 (no-such-file.wav): cannot open file (check path and descriptor limit)
+wavejoin: cannot stat manifest absent.tsv
+wavejoin: cannot create free-spoken-digit-dataset-26eb9aaf76e81b692f806f9140c2d2777410d7a1/recordings/0_george_0.wav (exists or link failed)
+wavejoin: cannot create digits40.tsv (exists or link failed)
+wavejoin: cannot create free-spoken-digit-dataset-26eb9aaf76e81b692f806f9140c2d2777410d7a1/recordings/0_george_0.wav (exists or link failed)
+wavejoin: cannot create bad.wav (exists or link failed)
+wavejoin: cannot stage beside absent/bad.map
+wavejoin: cannot stage beside absent/bad.wav
+wavejoin: mixed.tsv row 2 (speech/84-121123-0000.wav): incompatible format, expected 8000 Hz / 1 ch / 16 bits, got 16000 Hz / 1 ch / 16 bits
+wavejoin: compressed.tsv row 1 (LibriSpeech/dev-clean/84/121123/84-121123-0000.flac): expected RIFF/WAVE
+digits40.wavejoin.wav (8000, 1, 2, 154841) OK
+digits40.ffmpeg.wav (8000, 1, 2, 154841) OK
+digits40.sox.wav (8000, 1, 2, 154841) OK
+digits400.wavejoin.wav (8000, 1, 2, 1372698) OK
+digits400.ffmpeg.wav (8000, 1, 2, 1372698) OK
+digits400.sox.wav (8000, 1, 2, 1372698) OK
+book12.wavejoin.wav (16000, 1, 2, 1195201) OK
+book12.ffmpeg.wav (16000, 1, 2, 1195201) OK
+book12.sox.wav (16000, 1, 2, 1195201) OK
+book120.wavejoin.wav (16000, 1, 2, 15010000) OK
+book120.ffmpeg.wav (16000, 1, 2, 15010000) OK
+book120.sox.wav (16000, 1, 2, 15010000) OK
+cuts.wavejoin.wav (8000, 1, 2, 23104) OK
+passages.wavejoin.wav (16000, 1, 2, 309267) OK
+extended.wavejoin.wav (16000, 1, 2, 294960) OK
+retake.wavejoin.wav (8000, 1, 2, 156118) OK

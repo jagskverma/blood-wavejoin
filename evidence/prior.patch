@@ -1,0 +1,103 @@
+--- wavejoin.blood
++++ wavejoin.blood
+@@ -20,8 +20,8 @@
+ struct Clip { fd:i32, path:str, offset:u64, first:u64, end:u64 }
+ 
+ fn path_bytes(path:str) -> Vec<u8> fails {Error} {
++ if path.is_empty() || path.contains("\x00") {fail Error{msg:"empty path or NUL in path"}}
+  let b=std.bytes.of_str(path)
+- if b.is_empty() || b.contains(0u8) {fail Error{msg:"empty path or NUL in path"}}
+  b.push(0)
+  b
+ }
+@@ -139,7 +139,7 @@
+  let bytes=total*fmt.align
+  if wav {send(fd,header(fmt,bytes)?)?}
+  // Pack adjacent small clips into the same output write.
+- let b=Vec.filled<u8>(if bytes>=1048576 {131072}else{65536},0)
++ let b=Vec.filled<u8>(65536,0)
+  let used=0u64
+  for c in clips {
+   let offset=c.offset+c.first*fmt.align
+@@ -186,12 +186,7 @@
+   let pos=0u64
+   for c in clips {
+    let end=pos+(c.end-c.first)
+-   rows.push_str(c.path)
+-   for value in [c.first,c.end,pos,end,fmt.rate] {
+-    rows.push_byte(9)
+-    rows.push_u64(value)
+-   }
+-   rows.push_byte(10)
++   rows.push_str("${c.path}\t${c.first}\t${c.end}\t$pos\t$end\t${fmt.rate}\n")
+    if rows.len()>=65536 {send(fd,rows)?;rows.clear()}
+    pos=end
+   }
+@@ -220,29 +215,19 @@
+  for c in clips {close_input(c.fd)}
+ }
+ fn number(s:str) -> u64 fails {Error} {
+- if s.is_empty() {fail Error{msg:"invalid frame index"}}
+- let n=0u64
+- for i in 0..s.len() {
+-  let c=s.byte(i)
+-  if c<48 || c>57 {fail Error{msg:"expected unsigned decimal frame index"}}
+-  // Even a one-byte frame must fit in a 32-bit data chunk.
+-  n=n*10+(c.to_u64()-48)
+-  if n>4294967295 {fail Error{msg:"invalid frame index"}}
++ for c in s.chars() {
++  if c<'0' || c>'9' {fail Error{msg:"expected unsigned decimal frame index"}}
+  }
++ let n=std.num.parse_u64(s) ?? std.u64.MAX
++ if n==std.u64.MAX {fail Error{msg:"invalid frame index"}}
+  n
+ }
+ 
+-// Only ASCII separators terminate a field. Each split is a UTF-8 boundary.
+-fn until(s:str,from:u64,sep:u8) -> u64 {
+- let i=from
+- while i<s.len() && s.byte(i)!=sep {i+=1}
+- i
+-}
+-
+ fn append_clip(line:str,mut clips:Vec<Clip>,expected:Option<Format>) -> Format needs {File} fails {Error} {
+- let tab=until(line,0,9)
+- let path=line[0..tab].clone()
+- if until(path,0,13)!=path.len() {fail Error{msg:"unexpected CR in path"}}
++ let fields=line.split("\t")
++ if fields.len()!=1 && fields.len()!=3 {fail Error{msg:"expected path or path<TAB>start<TAB>end"}}
++ let path=fields[0].clone()
++ if path.contains("\r") {fail Error{msg:"unexpected CR in path"}}
+  let fd=File.open(path_bytes(path)?,4) // O_RDONLY | O_NONBLOCK
+  if fd<0 {fail Error{msg:"cannot open file (check path and descriptor limit)"}}
+  errdefer close_input(fd)
+@@ -252,11 +237,9 @@
+  }
+  let first=0u64
+  let end=w.frames
+- if tab<line.len() {
+-  let split=until(line,tab+1,9)
+-  if split==line.len(){fail Error{msg:"expected path or path<TAB>start<TAB>end"}}
+-  first=number(line[tab+1..split])?
+-  end=number(line[split+1..line.len()])?
++ if fields.len()==3 {
++  first=number(fields[1])?
++  end=number(fields[2])?
+   if first>=end || end>w.frames {fail Error{msg:"range must satisfy 0 <= start < end <= ${w.frames}"}}
+  }
+  clips.push(Clip{fd,path,offset:w.start,first,end})
+@@ -272,13 +255,7 @@
+  let total=0u64
+  let fmt:Option<Format> =.None
+  let row=0u64
+- let next=0u64
+- while next<text.len() {
+-  let start=next
+-  let stop=until(text,start,10)
+-  next=stop+1
+-  if stop>start && text.byte(stop-1)==13 {stop-=1}
+-  let line=text[start..stop]
++ for line in text.lines() {
+   row+=1
+   if line.is_empty() {continue}
+   if clips.len()>=4096 {fail Error{msg:"maximum 4096 inputs"}}

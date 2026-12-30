@@ -1,0 +1,310 @@
+namespace wavejoin
+
+// Darwin, 64-bit off_t. Keep each validated file open until copied.
+extern service File {
+ fn open(@ptr path:[u8],flags:i32) -> i32 = "open"
+ fn size(fd:i32,offset:i64,whence:i32) -> i64 = "lseek"
+ fn read(fd:i32,@ptr mut b:[u8],count:u64,offset:i64) -> i64 = "pread"
+ fn write(fd:i32,@ptr b:[u8],count:u64) -> i64 = "write"
+ fn close(fd:i32) -> i32 = "close"
+ fn temp(@ptr mut path:[u8]) -> i32 = "mkstemp"
+ fn link(@ptr src:[u8],@ptr dst:[u8]) -> i32 = "link"
+ fn unlink(@ptr path:[u8]) -> i32 = "unlink"
+}
+
+struct Error {msg:str}
+@derive(Copy,Eq)
+struct Format { channels:u64, rate:u64, bits:u64, align:u64 }
+@derive(Copy)
+struct Wave { fmt:Format, start:u64, frames:u64 }
+struct Clip { fd:i32, path:str, offset:u64, first:u64, end:u64 }
+
+fn path_bytes(path:str) -> Vec<u8> fails {Error} {
+ let b=std.bytes.of_str(path)
+ if b.is_empty() || b.contains(0u8) {fail Error{msg:"empty path or NUL in path"}}
+ b.push(0)
+ b
+}
+
+fn u16le(b:[u8],p:u64) -> u64 {
+ b[p].to_u64()+256*b[p+1].to_u64()
+}
+fn u32le(b:[u8],p:u64) -> u64 {
+ u16le(b,p)+65536*u16le(b,p+2)
+}
+
+fn format(b:[u8],p:u64,n:u64) -> Format fails {Error} {
+ if n<16 {fail Error{msg:"short fmt chunk"}}
+ let tag=u16le(b,p)
+ let channels=u16le(b,p+2)
+ let rate=u32le(b,p+4)
+ let align=u16le(b,p+12)
+ let bits=u16le(b,p+14)
+ if channels<1 || channels>2 || !(bits==8 || bits==16 || bits==24 || bits==32) {
+  fail Error{msg:"need mono/stereo 8/16/24/32-bit PCM"}
+ }
+ if rate==0 || align!=channels*bits/8 || u32le(b,p+8)!=rate*align {
+  fail Error{msg:"inconsistent PCM rate or block alignment"}
+ }
+ if tag==65534 {
+  if n<40 || u16le(b,p+16)<22 || u16le(b,p+16)+18>n || u16le(b,p+18)!=bits {
+   fail Error{msg:"need full-width extensible PCM"}
+  }
+  let mask=u32le(b,p+20)
+  if mask!=0 && mask!=if channels==1 {4}else{3} {fail Error{msg:"unsupported speaker mask"}}
+  if u32le(b,p+24)!=1 || u32le(b,p+28)!=0x00100000 || u32le(b,p+32)!=0xaa000080 || u32le(b,p+36)!=0x719b3800 {
+   fail Error{msg:"unsupported extensible subtype"}
+  }
+ }else if tag!=1 || !(n==16 || (n>=18 && u16le(b,p+16)+18<=n)) {
+  fail Error{msg:"unsupported or malformed PCM format (tag $tag)"}
+ }
+ Format{channels,rate,bits,align}
+}
+
+fn inspect(fd:i32) -> Wave needs {File} fails {Error} {
+ let size=File.size(fd,0,2)
+ if size<12 {fail Error{msg:"expected a seekable RIFF file"}}
+ let limit=size.to_u64()
+ // Inspect the normal header in one read. Refill at a chunk boundary
+ // if an unknown chunk or metadata moves the next header out of view.
+ let b=Vec.filled<u8>(128,0)
+ let base=0u64
+ let have=if limit<b.len(){limit}else{b.len()}
+ if File.read(fd,mut b,have,0)!=have.to_i64() || u32le(b,0)!=0x46464952 || u32le(b,8)!=0x45564157 {
+  fail Error{msg:"expected RIFF/WAVE"}
+ }
+ if u32le(b,4)+8!=limit {fail Error{msg:"RIFF size disagrees with file length"}}
+ let pos=12u64
+ let fmt:Option<Format> =.None
+ let start=0u64
+ let bytes=0u64
+ while pos<limit {
+  if limit-pos<8 {fail Error{msg:"short chunk header at $pos"}}
+  if pos+48>base+have && base+have<limit {
+   base=pos
+   have=if limit-base<b.len(){limit-base}else{b.len()}
+   if File.read(fd,mut b,have,base.to_i64())!=have.to_i64() {
+    fail Error{msg:"cannot read chunk at $pos"}
+   }
+  }
+  let p=pos-base
+  let id=u32le(b,p)
+  let n=u32le(b,p+4)
+  let end=pos+8+n+n%2
+  if end>limit {fail Error{msg:"chunk or pad exceeds RIFF at $pos"}}
+  if id==0x20746d66 {
+   if fmt.is_some(){fail Error{msg:"duplicate fmt"}}
+   fmt=.Some(format(b,p+8,n)?)
+  }else if id==0x61746164 {
+   if start!=0 {fail Error{msg:"multiple data chunks"}}
+   start=pos+8
+   bytes=n
+  }
+  pos=end
+ }
+ let .Some(f)=fmt else {fail Error{msg:"missing fmt"}}
+ if start==0 || bytes==0 || bytes%f.align!=0 {fail Error{msg:"missing, empty or partial PCM frames"}}
+ Wave{fmt:f,start,frames:bytes/f.align}
+}
+
+fn send(fd:i32,b:[u8]) needs {File} fails {Error} {
+ let at=0u64
+ while at<b.len() {
+  let n=File.write(fd,b[at..b.len()],b.len()-at)
+  if n<=0 {fail Error{msg:"output write failed"}}
+  at+=n.to_u64()
+ }
+}
+
+fn header(fmt:Format,n:u64) -> std.bytes.Bytes fails {Error} {
+ let size=36+n+n%2
+ if size>4294967295 {fail Error{msg:"WAV exceeds RIFF limit, use pcm"}}
+ let h=std.bytes.Bytes.new()
+ h.push_str("RIFF")
+ h.push_u32_le(size.to_u32())
+ h.push_str("WAVEfmt ")
+ h.push_u32_le(16)
+ h.push_u16_le(1)
+ h.push_u16_le(fmt.channels.to_u16())
+ h.push_u32_le(fmt.rate.to_u32())
+ h.push_u32_le((fmt.rate*fmt.align).to_u32())
+ h.push_u16_le(fmt.align.to_u16())
+ h.push_u16_le(fmt.bits.to_u16())
+ h.push_str("data")
+ h.push_u32_le(n.to_u32())
+ h
+}
+
+fn render(fd:i32,clips:[Clip],fmt:Format,total:u64,wav:bool) needs {File} fails {Error} {
+ let bytes=total*fmt.align
+ if wav {send(fd,header(fmt,bytes)?)?}
+ // Pack adjacent small clips into the same output write.
+ let b=Vec.filled<u8>(if bytes>=1048576 {131072}else{65536},0)
+ let used=0u64
+ for c in clips {
+  let offset=c.offset+c.first*fmt.align
+  let left=(c.end-c.first)*fmt.align
+  while left>0 {
+   let room=b.len()-used
+   let count=if left<room {left}else{room}
+   let dst=b.items.slice_mut(used,used+count)
+   let n=File.read(c.fd,mut dst,count,offset.to_i64())
+   if n<=0 {fail Error{msg:"read failed or file shortened: ${c.path}"}}
+   used+=n.to_u64()
+   if used==b.len() {send(fd,b)?;used=0}
+   offset+=n.to_u64()
+   left-=n.to_u64()
+  }
+ }
+ if used>0 {send(fd,b[0..used])?}
+ if wav && bytes%2!=0 {send(fd,[0u8])?}
+}
+
+fn finish(fd:i32) needs {File} fails {Error} {
+ if File.close(fd)!=0 {fail Error{msg:"output close failed"}}
+}
+fn remove_file(name:[u8]) needs {File} {
+ let _=File.unlink(name)
+}
+fn stage(name:str,mut tmp:Vec<u8>) -> i32 needs {File} fails {Error} {
+ tmp=path_bytes("$name.XXXXXX")?
+ let fd=File.temp(mut tmp)
+ if fd<0 {fail Error{msg:"cannot stage beside $name"}}
+ fd
+}
+fn publish(tmp:[u8],name:str) needs {File} fails {Error} {
+ if File.link(tmp,path_bytes(name)?)!=0 {fail Error{msg:"cannot create $name (exists or link failed)"}}
+}
+fn save_map(name:str,clips:[Clip],fmt:Format) needs {File} fails {Error} {
+ let tmp:Vec<u8> =[]
+ let fd=stage(name,mut tmp)?
+ defer remove_file(tmp)
+ {
+  defer finish(fd)?
+  let rows=std.bytes.Bytes.new()
+  rows.push_str("path\tsource_start\tsource_end\toutput_start\toutput_end\trate_hz\n")
+  let pos=0u64
+  for c in clips {
+   let end=pos+(c.end-c.first)
+   rows.push_str(c.path)
+   for value in [c.first,c.end,pos,end,fmt.rate] {
+    rows.push_byte(9)
+    rows.push_u64(value)
+   }
+   rows.push_byte(10)
+   if rows.len()>=65536 {send(fd,rows)?;rows.clear()}
+   pos=end
+  }
+  send(fd,rows)?
+ }
+ publish(tmp,name)?
+}
+fn save(name:str,map:str,clips:[Clip],fmt:Format,total:u64,wav:bool) needs {File} fails {Error} {
+ let dest=path_bytes(name)?
+ let tmp:Vec<u8> =[]
+ let fd=stage(name,mut tmp)?
+ defer remove_file(tmp)
+ {
+  defer finish(fd)?
+  render(fd,clips,fmt,total,wav)?
+ }
+ publish(tmp,name)?
+ errdefer remove_file(dest)
+ if !map.is_empty(){save_map(map,clips,fmt)?}
+}
+
+fn close_input(fd:i32) needs {File} {
+ let _=File.close(fd)
+}
+fn release(clips:[Clip]) needs {File} {
+ for c in clips {close_input(c.fd)}
+}
+fn number(s:str) -> u64 fails {Error} {
+ if s.is_empty() {fail Error{msg:"invalid frame index"}}
+ let n=0u64
+ for i in 0..s.len() {
+  let c=s.byte(i)
+  if c<48 || c>57 {fail Error{msg:"expected unsigned decimal frame index"}}
+  // Even a one-byte frame must fit in a 32-bit data chunk.
+  n=n*10+(c.to_u64()-48)
+  if n>4294967295 {fail Error{msg:"invalid frame index"}}
+ }
+ n
+}
+
+// Only ASCII separators terminate a field. Each split is a UTF-8 boundary.
+fn until(s:str,from:u64,sep:u8) -> u64 {
+ let i=from
+ while i<s.len() && s.byte(i)!=sep {i+=1}
+ i
+}
+
+fn append_clip(line:str,mut clips:Vec<Clip>,expected:Option<Format>) -> Format needs {File} fails {Error} {
+ let tab=until(line,0,9)
+ let path=line[0..tab].clone()
+ if until(path,0,13)!=path.len() {fail Error{msg:"unexpected CR in path"}}
+ let fd=File.open(path_bytes(path)?,4) // O_RDONLY | O_NONBLOCK
+ if fd<0 {fail Error{msg:"cannot open file (check path and descriptor limit)"}}
+ errdefer close_input(fd)
+ let w=inspect(fd)?
+ if expected is .Some(f) {
+  if f!=w.fmt {fail Error{msg:"incompatible format, expected ${f.rate} Hz / ${f.channels} ch / ${f.bits} bits, got ${w.fmt.rate} Hz / ${w.fmt.channels} ch / ${w.fmt.bits} bits"}}
+ }
+ let first=0u64
+ let end=w.frames
+ if tab<line.len() {
+  let split=until(line,tab+1,9)
+  if split==line.len(){fail Error{msg:"expected path or path<TAB>start<TAB>end"}}
+  first=number(line[tab+1..split])?
+  end=number(line[split+1..line.len()])?
+  if first>=end || end>w.frames {fail Error{msg:"range must satisfy 0 <= start < end <= ${w.frames}"}}
+ }
+ clips.push(Clip{fd,path,offset:w.start,first,end})
+ w.fmt
+}
+
+fn join(list:str,name:str,map:str,wav:bool) needs {File,std.sys.Fs} fails {Error} {
+ let info=std.sys.Fs.stat(list) ?? {fail Error{msg:"cannot stat manifest $list"}}
+ if !(info.kind is .File) || info.len>8388608 {fail Error{msg:"manifest must be a regular file up to 8 MiB"}}
+ let text=std.sys.Fs.read_text(list) ?? {fail Error{msg:"cannot read UTF-8 manifest $list"}}
+ let clips:Vec<Clip> =[]
+ defer release(clips)
+ let total=0u64
+ let fmt:Option<Format> =.None
+ let row=0u64
+ let next=0u64
+ while next<text.len() {
+  let start=next
+  let stop=until(text,start,10)
+  next=stop+1
+  if stop>start && text.byte(stop-1)==13 {stop-=1}
+  let line=text[start..stop]
+  row+=1
+  if line.is_empty() {continue}
+  if clips.len()>=4096 {fail Error{msg:"maximum 4096 inputs"}}
+  let f=try {append_clip(line,mut clips,fmt)?} catch {
+   Error{msg}=>{fail Error{msg:"$list row $row ($line): $msg"}}
+  }
+  fmt=.Some(f)
+  let c=clips[clips.len()-1]
+  total+=c.end-c.first
+ }
+ let .Some(f)=fmt else {fail Error{msg:"no clips in $list"}}
+ save(name,map,clips,f,total,wav)?
+}
+
+pub fn main() -> u8 needs {std.sys.Stdio,std.sys.Fs,std.sys.Env} {
+ provide {File} {
+  let args=std.os.args()
+  let usage="Usage: wavejoin (wav|pcm) MANIFEST OUTPUT [MAP.tsv]\nOne path per line, optionally followed by tab-separated start and exclusive end frames. Use new output paths.\n"
+  if args.len()==1 && args[0]=="--help" {std.sys.Stdio.write_out(usage) ?? ();return 0}
+  if args.len()<3 || args.len()>4 || (args[0]!="wav" && args[0]!="pcm") || (args.len()==4 && args[3].is_empty()) {
+   std.sys.Stdio.eprintln(usage)
+   return 2
+  }
+  let map=if args.len()==4 {args[3].clone()}else{""}
+  try {join(args[1],args[2],map,args[0]=="wav")?;0u8} catch {
+   Error{msg}=>{std.sys.Stdio.eprintln("wavejoin: $msg");1u8}
+  }
+ }
+}

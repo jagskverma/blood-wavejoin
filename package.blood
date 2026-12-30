@@ -1,0 +1,6 @@
+Package {
+ name:"wavejoin"
+ entry:"wavejoin.main"
+ caps:[.Fs,.Process,.Clock,.Env,.Stdio]
+ ffi:Ffi { symbols:["open","pread","write","close","lseek","link","unlink","mkstemp","fopen","fileno","flock","memcmp"] }
+}

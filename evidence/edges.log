@@ -1,0 +1,8 @@
+eight wavejoin PCM exact, WAV saved for independent decode
+wide wavejoin PCM exact, WAV saved for independent decode
+stereo wavejoin PCM exact, WAV saved for independent decode
+wavejoin: truncated.tsv row 2 (q6ec2.mix.wav): RIFF size disagrees with file length
+wavejoin: truncated.tsv row 2 (q6ec2.mix.wav): RIFF size disagrees with file length
+stereo (20000, 2, 2, 11982555) 75937d40fb966baa0134874f439774fdbf3c9a8b67faea323b603b4379855501 OK
+eight (8000, 1, 1, 11226) a14462301dc7085970a49090ceaa566754cd71afadcc70f4180fc8906637116f OK
+wide (16000, 1, 4, 336542) 72cd25b16fbf269034dc2eebb9d7e59f7771851103a933aaccad819842ef3d76 OK
